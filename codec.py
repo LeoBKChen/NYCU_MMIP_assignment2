@@ -23,28 +23,31 @@ def inspect_header(input_path, output_dir=None):
             num_freqs = struct.unpack('<I', f.read(4))[0]
             
             print(f"--- BKMIC Header: {w}x{h}, Q={q_base}, ROI=({rx1},{ry1}) to ({rx2},{ry2}) ---")
+            print(f"Block Size: {b_size}, Slope: {slope}, Intercept: {intercept}, Padding: {padding} bits")
     except Exception as e:
         print(f"解析失敗: {e}")
 
 def run_encode(args):
-    """執行編碼並輸出統計，加入非 DICOM 檔案排除邏輯"""
+    """執行編碼：僅處理原始像素域，將臨床參數存於標頭"""
     if not os.path.exists(args.input):
         print(f"SKIP_FILE: {args.input} (原因: 檔案不存在)"); return
 
     try:
-        # 使用 force=True 嘗試讀取，若非 DICOM 則會拋出異常
         ds = pydicom.dcmread(args.input)
         if 'PixelData' not in ds:
             raise ValueError("檔案不含影像數據 (PixelData)")
     except Exception as e:
-        # 輸出特定標記供 shell 腳本辨識跳過
         print(f"SKIP_FILE: {args.input} (原因: {e})")
         return
 
+    # 1. 取得原始像素值，不在此處套用 intercept/slope
     img = ds.pixel_array.astype(np.float64)
+    print(f"Raw image range: {img.min()} to {img.max()}")
+
+    # 2. 取得參數僅用於存入標頭
     intercept = getattr(ds, 'RescaleIntercept', 0)
     slope = getattr(ds, 'RescaleSlope', 1)
-    img = img * slope + intercept
+    print(f"Rescale Slope/Intercept (for header): {slope}/{intercept}")
     
     h, w = img.shape
     roi = None
@@ -63,7 +66,7 @@ def run_encode(args):
             q_step = max(1, q_base // 2) if core.is_block_in_roi(i, j, 8, roi) else q_base * 2
             q_block = np.round(core.block_dct_2d(block, T) / q_step).astype(np.int32)
             q_list.extend(q_block.flatten().tolist())
-
+            
     freqs = Counter(q_list)
     root = core.build_huffman_tree(freqs)
     codes = core.generate_huffman_codes(root)
@@ -86,7 +89,7 @@ def run_encode(args):
     print(f"RESULT_SIZE: {enc_size}")
 
 def run_decode(args):
-    """執行解碼，增加檔案存在檢查"""
+    """執行解碼：還原 Raw Pixels 後，最後才轉換為臨床 HU 數值"""
     if not os.path.exists(args.input):
         print(f"解碼錯誤: 找不到輸入檔案 {args.input}"); return
 
@@ -121,30 +124,37 @@ def run_decode(args):
         if len(syms) != ph * pw: 
             print(f"Data Mismatch: Expected {ph*pw}, got {len(syms)}"); return
 
-        recon = np.zeros((ph, pw))
+        recon_raw = np.zeros((ph, pw))
         T = core.get_dct_matrix(b_size)
         it = iter(syms)
         for i in range(0, ph, b_size):
             for j in range(0, pw, b_size):
                 q_block = np.array([next(it) for _ in range(b_size*b_size)]).reshape((b_size, b_size))
                 qs = max(1, q_base // 2) if core.is_block_in_roi(i, j, b_size, roi) else q_base * 2
-                recon[i:i+b_size, j:j+b_size] = core.block_idct_2d(q_block.astype(np.float64)*qs, T)
+                recon_raw[i:i+b_size, j:j+b_size] = core.block_idct_2d(q_block.astype(np.float64)*qs, T)
 
-        final = np.clip((recon[:h, :w] - intercept) / slope, 0, 65535).astype(np.uint16)
+        # 核心修正：解碼後才轉換為 HU 域儲存
+        final_hu = (recon_raw[:h, :w] * slope) + intercept
         
         out_path = args.output
         if out_path.endswith('.npy'): out_path = out_path[:-4]
-        np.save(out_path, final)
+        # 以 float32 儲存 HU 數值，避免 uint16 無法表達負數的問題
+        np.save(out_path, final_hu.astype(np.float32))
+        print(f"Decoded image range (HU): {final_hu.min():.2f} to {final_hu.max():.2f}")
     except Exception as e:
         print(f"解碼錯誤: {e}")
 
 def run_eval(args):
-    """品質評估，修正讀取檔名"""
+    """品質評估：統一在 HU 域進行指標計算"""
     if not os.path.exists(args.ref):
         print(f"評估錯誤: 找不到原始檔案 {args.ref}"); return
 
     ds = pydicom.dcmread(args.ref)
-    orig = ds.pixel_array
+    intercept = getattr(ds, 'RescaleIntercept', 0)
+    slope = getattr(ds, 'RescaleSlope', 1)
+    
+    # 原始影像轉為 HU 域
+    orig_hu = (ds.pixel_array.astype(np.float64) * slope) + intercept
     
     target_npy = args.input
     if not os.path.exists(target_npy) and os.path.exists(target_npy + ".npy"):
@@ -153,15 +163,19 @@ def run_eval(args):
     if not os.path.exists(target_npy):
         print(f"錯誤: 找不到重建檔案 {target_npy}"); return
         
-    recon = np.load(target_npy)
-    psnr, rmse = utils.calculate_metrics(orig, recon)
-    print(f"RESULT_PSNR: {psnr:.2f}")
-    print(f"RESULT_RMSE: {rmse:.4f}")
+    # 重建影像（已於解碼時存為 HU 域）
+    recon_hu = np.load(target_npy).astype(np.float64)
     
-    if "I0" in args.ref or "slice1" in args.ref or "1-01.dcm" in args.ref:
-        os.makedirs(args.output, exist_ok=True)
-        plot_p = os.path.join(args.output, f"eval_{args.quality}.png")
-        utils.save_qualitative_plot(orig, recon, plot_p, args.quality)
+    # 計算指標
+    psnr, rmse = utils.calculate_metrics(orig_hu, recon_hu)
+    print(f"RESULT_PSNR: {psnr:.2f} (HU Domain)")
+    print(f"RESULT_RMSE: {rmse:.4f} (HU Domain)")
+    
+    # if "I0" in args.ref or "slice1" in args.ref or "1-01.dcm" in args.ref:
+    os.makedirs(args.output, exist_ok=True)
+    plot_p = os.path.join(args.output, f"eval_{args.quality}.png")
+    # 繪圖時也使用 HU 域數據
+    utils.save_qualitative_plot(orig_hu, recon_hu, plot_p, args.quality)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

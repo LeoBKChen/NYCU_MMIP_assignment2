@@ -1,10 +1,12 @@
 #!/bin/bash
 
 # === 參數設定 ===
-DATASET_DIR="/ssd8/bangkangchen/HW2/2_skull_ct/DICOM"
-# DATASET_DIR="/ssd8/bangkangchen/HW2/MRI-DIR/1.3.6.1.4.1.14519.5.2.1.1706.4996.104717277025543278085158071579"
+# DATASET_DIR="/ssd8/bangkangchen/HW2/2_skull_ct/DICOM"
+# DATASET_DIR="/ssd8/bangkangchen/HW2/2_skull_ct/PIPELINE_TEST"
 
-OUTPUT_DIR="./output_dataset/skull"
+DATASET_DIR="/ssd8/bangkangchen/HW2/MRI-DIR/1.3.6.1.4.1.14519.5.2.1.1706.4996.104717277025543278085158071579"
+
+OUTPUT_DIR="./output_dataset/MRI-DIR_experiment"
 
 QUALITIES=(10 50 100 250)
 
@@ -21,7 +23,7 @@ do
     echo "------------------------------------------------"
     echo "正在處理品質點: Q=$Q ..."
     CSV_LOG="$OUTPUT_DIR/results_q${Q}_batch_results.csv"
-    echo "Filename,Size,bpp,PSNR,RMSE" > $CSV_LOG
+    echo "Quality, Filename,Size,bpp,PSNR,RMSE" > $CSV_LOG
     
     for FILE in $FILES
     do
@@ -57,7 +59,7 @@ do
             PSNR=$(echo "$EVAL_LOG" | grep "RESULT_PSNR" | awk '{print $2}')
             RMSE=$(echo "$EVAL_LOG" | grep "RESULT_RMSE" | awk '{print $2}')
             
-            echo "$FILE,$SIZE,$BPP,$PSNR,$RMSE" >> $CSV_LOG
+            echo "$Q,$FILE,$SIZE,$BPP,$PSNR,$RMSE" >> $CSV_LOG
             
             # # 刪除暫存編解碼檔案
             # rm "$MIC_FILE" "$ACTUAL_NPY"

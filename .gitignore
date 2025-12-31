@@ -1,3 +1,13 @@
 *.bkmic
 *.npy
 *.pyc
+local_lib/*
+*.png
+*.csv
+*.tex
+Test_Data/I0
+venv/lib64
+venv/pyvenv.cfg
+venv/bin/python
+venv/bin/python3
+venv/bin/python3.10

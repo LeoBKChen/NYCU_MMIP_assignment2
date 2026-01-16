@@ -171,11 +171,10 @@ def run_eval(args):
     print(f"RESULT_PSNR: {psnr:.2f} (HU Domain)")
     print(f"RESULT_RMSE: {rmse:.4f} (HU Domain)")
     
-    # if "I0" in args.ref or "slice1" in args.ref or "1-01.dcm" in args.ref:
-    os.makedirs(args.output, exist_ok=True)
-    plot_p = os.path.join(args.output, f"eval_{args.quality}.png")
-    # 繪圖時也使用 HU 域數據
-    utils.save_qualitative_plot(orig_hu, recon_hu, plot_p, args.quality)
+    # os.makedirs(args.output, exist_ok=True)
+    # plot_p = os.path.join(args.output, f"eval_{args.quality}.png")
+    # # 繪圖時也使用 HU 域數據
+    # utils.save_qualitative_plot(orig_hu, recon_hu, plot_p, args.quality)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
